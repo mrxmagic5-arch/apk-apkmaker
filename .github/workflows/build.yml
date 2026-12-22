@@ -7,6 +7,7 @@ env:
   APP_NAME: "apk maker"
   APP_ID: "com.mf.gapkmaker"
   ORIENTATION: "portrait"
+  ASPECT: "full"
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -105,6 +106,7 @@ jobs:
             TextView status;
             ProgressBar bar;
             File dir;
+            ValueCallback<android.net.Uri[]> chooser;
 
             @Override protected void onCreate(Bundle b) {
               super.onCreate(b);
@@ -207,6 +209,21 @@ jobs:
               }).start();
             }
 
+            @Override protected void onActivityResult(int req, int res, android.content.Intent data) {
+              super.onActivityResult(req, res, data);
+              if (req != 1 || chooser == null) return;
+              android.net.Uri[] out = null;
+              if (res == RESULT_OK && data != null) {
+                android.content.ClipData clip = data.getClipData();
+                if (clip != null) {
+                  out = new android.net.Uri[clip.getItemCount()];
+                  for (int k = 0; k < out.length; k++) out[k] = clip.getItemAt(k).getUri();
+                } else out = WebChromeClient.FileChooserParams.parseResult(res, data);
+              }
+              chooser.onReceiveValue(out);
+              chooser = null;
+            }
+
             @Override public void onWindowFocusChanged(boolean f) {
               super.onWindowFocusChanged(f);
               if (f) getWindow().getDecorView().setSystemUiVisibility(5894);
@@ -235,8 +252,27 @@ jobs:
                 @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                   return loader.shouldInterceptRequest(r.getUrl());
                 }
+                @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                  android.net.Uri u = r.getUrl();
+                  if ("appassets.androidplatform.net".equals(u.getHost())) return false;
+                  try { startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, u)); } catch (Exception e) {}
+                  return true;
+                }
               });
-              web.setWebChromeClient(new WebChromeClient());
+              web.setWebChromeClient(new WebChromeClient() {
+                @Override public boolean onShowFileChooser(WebView v, ValueCallback<android.net.Uri[]> cb, FileChooserParams params) {
+                  if (chooser != null) chooser.onReceiveValue(null);
+                  chooser = cb;
+                  android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_GET_CONTENT);
+                  i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+                  String types = java.util.Arrays.toString(params.getAcceptTypes());
+                  i.setType(types.contains("image") ? "image/*" : "*/*");
+                  i.putExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+                  try { startActivityForResult(i, 1); }
+                  catch (Exception e) { chooser = null; return false; }
+                  return true;
+                }
+              });
               final FrameLayout root = new FrameLayout(this);
               root.setBackgroundColor(0xFF000000);
               root.addView(web, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
@@ -245,8 +281,8 @@ jobs:
                 int W = root.getWidth(), H = root.getHeight();
                 if (W == 0 || H == 0) return;
                 int w = W, h = H;
-                if (!p.getBoolean("full", false)) {
-                  double r = W > H ? 16.0 / 9 : 9.0 / 16;
+                if (!p.getBoolean("full", __DEF__)) {
+                  double q = __RATIO__, r = W > H ? q : 1 / q;
                   if ((double) W / H > r) w = (int) (H * r); else h = (int) (W / r);
                 }
                 FrameLayout.LayoutParams l = (FrameLayout.LayoutParams) web.getLayoutParams();
@@ -260,7 +296,7 @@ jobs:
               btn.setBackgroundColor(0x55000000);
               btn.setPadding(28, 10, 28, 10);
               btn.setOnClickListener(v -> {
-                p.edit().putBoolean("full", !p.getBoolean("full", false)).apply();
+                p.edit().putBoolean("full", !p.getBoolean("full", __DEF__)).apply();
                 fit.run();
               });
               root.addView(btn, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.RIGHT));
@@ -270,6 +306,9 @@ jobs:
             }
           }
           '''
+          a = E.get('ASPECT', '16:9')
+          x, z2 = (16, 9) if a == 'full' else map(int, a.split(':'))
+          java = java.replace('__RATIO__', f'{x}.0 / {z2}').replace('__DEF__', 'true' if a == 'full' else 'false')
           java = java.replace('__ID__', aid).replace('__N__', n).replace('__URL__', url)
           put(f"app/app/src/main/java/{aid.replace('.', '/')}/MainActivity.java", java)
           EOF
