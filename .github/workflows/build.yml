@@ -79,6 +79,12 @@ jobs:
               os.replace('splash.jpg', 'app/app/src/main/res/drawable-nodpi/splash.jpg')
           put('app/app/src/main/AndroidManifest.xml', f'''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+            <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+            <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
+            <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+            <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+            <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
             <application {icon} android:label={quoteattr(E['APP_NAME'])} android:hardwareAccelerated="true" android:largeHeap="true">
               <activity android:name=".MainActivity" android:exported="true"
                 android:screenOrientation="{E['ORIENTATION']}"
@@ -116,6 +122,14 @@ jobs:
                 getWindow().setAttributes(full);
               }
               getWindow().getDecorView().setSystemUiVisibility(5894);
+              android.content.SharedPreferences first = getSharedPreferences("perm", 0);
+              if (!first.getBoolean("asked", false)) {
+                first.edit().putBoolean("asked", true).apply();
+                String a = "android.permission.";
+                requestPermissions(android.os.Build.VERSION.SDK_INT >= 33
+                  ? new String[]{a + "POST_NOTIFICATIONS", a + "READ_MEDIA_IMAGES", a + "READ_MEDIA_VIDEO", a + "READ_MEDIA_AUDIO"}
+                  : new String[]{a + "READ_EXTERNAL_STORAGE", a + "WRITE_EXTERNAL_STORAGE"}, 2);
+              }
               dir = new File(getFilesDir(), "v__N__");
               if (new File(dir, "index.html").exists()) play(); else download();
             }
@@ -167,25 +181,35 @@ jobs:
               getWindow().getDecorView().setSystemUiVisibility(5894);
               new Thread(() -> {
                 try {
-                  File zip = new File(getCacheDir(), "data.zip");
-                  HttpURLConnection c = (HttpURLConnection) new URL("__URL__").openConnection();
-                  c.setConnectTimeout(20000);
-                  c.setReadTimeout(30000);
-                  if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode());
-                  long total = c.getContentLengthLong(), done = 0;
-                  try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(zip)) {
-                    byte[] buf = new byte[65536];
-                    for (int r, last = -1; (r = in.read(buf)) > 0; ) {
-                      out.write(buf, 0, r);
-                      done += r;
-                      int p = total > 0 ? (int) (done * 100 / total) : 0;
-                      if (p != last) {
-                        last = p;
-                        final int pc = p;
-                        runOnUiThread(() -> bar.setProgress(pc));
-                        say(String.format("تحميل بيانات اللعبة  %.1f / %.1f MB  (%d%%)", done / 1048576.0, total / 1048576.0, p));
-                      }
+                  android.app.DownloadManager dm = (android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                  android.content.SharedPreferences dl = getSharedPreferences("dl", 0);
+                  File zip = new File(getExternalFilesDir(null), "data__N__.zip");
+                  long id = dl.getLong("id__N__", -1);
+                  if (id < 0) {
+                    zip.delete();
+                    android.app.DownloadManager.Request q = new android.app.DownloadManager.Request(android.net.Uri.parse("__URL__"));
+                    q.setTitle(getApplicationInfo().loadLabel(getPackageManager()));
+                    q.setNotificationVisibility(1);
+                    q.setDestinationInExternalFilesDir(this, null, "data__N__.zip");
+                    id = dm.enqueue(q);
+                    dl.edit().putLong("id__N__", id).apply();
+                  }
+                  while (true) {
+                    android.database.Cursor c = dm.query(new android.app.DownloadManager.Query().setFilterById(id));
+                    int state = 16;
+                    long done = 0, total = 0;
+                    if (c.moveToFirst()) {
+                      state = c.getInt(c.getColumnIndexOrThrow("status"));
+                      done = c.getLong(c.getColumnIndexOrThrow("bytes_so_far"));
+                      total = c.getLong(c.getColumnIndexOrThrow("total_size"));
                     }
+                    c.close();
+                    if (state == 8) break;
+                    if (state == 16) { dm.remove(id); dl.edit().remove("id__N__").apply(); throw new IOException("download failed"); }
+                    final int pc = total > 0 ? (int) (done * 100 / total) : 0;
+                    runOnUiThread(() -> bar.setProgress(pc));
+                    say("تحميل بيانات اللعبة " + pc + "%  (بيكمل في الخلفية)");
+                    Thread.sleep(500);
                   }
                   say("جاري التجهيز...");
                   File tmp = new File(getFilesDir(), "tmp");
@@ -200,6 +224,7 @@ jobs:
                     }
                   }
                   zip.delete();
+                  dl.edit().remove("id__N__").apply();
                   if (!tmp.renameTo(dir)) throw new IOException("rename failed");
                   runOnUiThread(this::play);
                 } catch (Exception e) {
@@ -302,6 +327,22 @@ jobs:
               root.addView(btn, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.RIGHT));
               setContentView(root);
               getWindow().getDecorView().setSystemUiVisibility(5894);
+              web.addJavascriptInterface(new Object() {
+                @JavascriptInterface public void show(String text) {
+                  android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                  android.app.Notification.Builder nb;
+                  if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    nm.createNotificationChannel(new android.app.NotificationChannel("mf", "M.F", 3));
+                    nb = new android.app.Notification.Builder(MainActivity.this, "mf");
+                  } else nb = new android.app.Notification.Builder(MainActivity.this);
+                  nm.notify(1, nb.setSmallIcon(android.R.drawable.stat_sys_download_done).setContentText(text)
+                    .setContentTitle(getApplicationInfo().loadLabel(getPackageManager())).build());
+                }
+              }, "Android");
+              web.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.view.WindowInsets out = insets.consumeSystemWindowInsets();
+                return android.os.Build.VERSION.SDK_INT >= 28 ? out.consumeDisplayCutout() : out;
+              });
               web.loadUrl("https://appassets.androidplatform.net/data/index.html");
             }
           }
