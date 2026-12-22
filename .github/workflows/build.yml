@@ -6,7 +6,7 @@ permissions:
 env:
   APP_NAME: "apk maker"
   APP_ID: "com.mf.gapkmaker"
-  ORIENTATION: "sensorLandscape"
+  ORIENTATION: "portrait"
 jobs:
   build:
     runs-on: ubuntu-latest
